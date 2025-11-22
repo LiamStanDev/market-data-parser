@@ -2,6 +2,7 @@
 
 #include <arpa/inet.h>
 #include <asm-generic/socket.h>
+#include <bits/types/struct_timeval.h>
 #include <netinet/in.h>
 #include <stdexcept>
 #include <sys/socket.h>
@@ -73,6 +74,14 @@ ssize_t UdpMulticastReceiver::receive(char *buffer, size_t buffer_size) {
 void UdpMulticastReceiver::set_receive_buffer_size(int size) {
   if (::setsockopt(socket_fd_, SOL_SOCKET, SO_RCVBUF, &size, sizeof(size))) {
     throw std::runtime_error("Failed to reset recieve buffer size");
+  }
+}
+
+void UdpMulticastReceiver::set_receive_timeout(int seconds) {
+  timeval tv{};
+  tv.tv_sec = seconds;
+  if (::setsockopt(socket_fd_, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv))) {
+    throw std::runtime_error("Failed to set receive timeout");
   }
 }
 

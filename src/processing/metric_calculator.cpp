@@ -1,4 +1,5 @@
 #include "processing/metric_calculator.h"
+
 #include <optional>
 
 namespace mdp {
@@ -20,6 +21,10 @@ MetricCalculator::calculate_spread(const OrderBook &book) const {
 
   if (!best_bid.has_value() || !best_ask.has_value()) {
     return std::nullopt;
+  }
+
+  if (*best_ask <= *best_bid) {
+    return std::nullopt; // 無效的市場狀態（crossed market）
   }
 
   return *best_ask - *best_bid;

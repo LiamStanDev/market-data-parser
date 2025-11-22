@@ -2,6 +2,8 @@
 
 #include <cstdint>
 
+namespace mdp {
+
 enum class MessageType : uint8_t {
   ADD_ORDER = 'A',
   DELETE_ORDER = 'D',
@@ -26,3 +28,5 @@ struct PriceLevel {
   uint32_t quantity;
   uint32_t order_count;
 };
+
+} // namespace mdp
