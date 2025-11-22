@@ -1,20 +1,8 @@
-# 高性能行情數據解析器 (High-Performance Market Data Parser)
+# 行情數據解析器 (Market Data Parser)
 
 ## 項目簡介
 
 構建一個極低延遲的 C++ 數據解析器，用於處理來自 UDP Multicast 的市場行情數據（模擬 ITCH-like 協議）。利用 **多線程** 和 **Lock-free** 機制來隔離 I/O 和處理邏輯，最大限度減少延遲。
-
----
-
-## 核心技能點
-
-| 技能類別 | 關鍵技術點 | 學習目標 |
-| :--- | :--- | :--- |
-| **構建** | CMake | 項目配置、依賴管理 (`spdlog`, `fmt`) |
-| **網路** | Linux Socket (UDP Multicast) | `IP_ADD_MEMBERSHIP`, `SO_RCVBUF` 優化 |
-| **併發** | Producer-Consumer | I/O 線程與處理線程隔離 |
-| **現代 C++** | C++17 | `structured bindings`, `std::optional` |
-| **數據結構** | Lock-free Queue | 無鎖線程間通信 |
 
 ---
 
@@ -55,7 +43,6 @@ market_data_parser/
 定義所有核心數據結構：
 
 ```cpp
-// 消息類型枚舉
 enum class MessageType : uint8_t {
     ADD_ORDER    = 'A',
     DELETE_ORDER = 'D',
@@ -63,7 +50,6 @@ enum class MessageType : uint8_t {
     TRADE        = 'T'
 };
 
-// 訂單結構體 - 使用 packed 確保內存佈局
 #pragma pack(push, 1)
 struct OrderMessage {
     MessageType type;
@@ -75,21 +61,12 @@ struct OrderMessage {
 };
 #pragma pack(pop)
 
-// 訂單簿層級
 struct PriceLevel {
     uint32_t price;
     uint32_t quantity;
     uint32_t order_count;
 };
 ```
-
-**學習重點**：
-
-- `#pragma pack` 控制結構體對齊
-- 定點數表示價格（避免浮點運算）
-- `enum class` 類型安全
-
----
 
 ### 2. LockFreeQueue.h - 無鎖隊列
 
@@ -133,13 +110,6 @@ private:
 };
 ```
 
-**學習重點**：
-
-- `std::atomic` 和 memory ordering
-- `alignas(64)` 避免 false sharing
-- Ring buffer 實現
-- `std::optional` 處理空隊列
-
 ---
 
 ### 3. UdpMulticastReceiver - 網路接收器
@@ -167,40 +137,6 @@ private:
 };
 ```
 
-**實現要點**：
-
-```cpp
-// 創建 UDP socket
-socket_fd_ = socket(AF_INET, SOCK_DGRAM, 0);
-
-// 允許地址重用
-int reuse = 1;
-setsockopt(socket_fd_, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse));
-
-// 綁定端口
-sockaddr_in addr{};
-addr.sin_family = AF_INET;
-addr.sin_port = htons(port);
-addr.sin_addr.s_addr = htonl(INADDR_ANY);
-bind(socket_fd_, (sockaddr*)&addr, sizeof(addr));
-
-// 加入 Multicast 組
-ip_mreq mreq{};
-inet_pton(AF_INET, multicast_ip.c_str(), &mreq.imr_multiaddr);
-inet_pton(AF_INET, interface_ip.c_str(), &mreq.imr_interface);
-setsockopt(socket_fd_, IPPROTO_IP, IP_ADD_MEMBERSHIP, &mreq, sizeof(mreq));
-
-// 增大接收緩衝區 (重要！減少丟包)
-int buffer_size = 8 * 1024 * 1024;  // 8MB
-setsockopt(socket_fd_, SOL_SOCKET, SO_RCVBUF, &buffer_size, sizeof(buffer_size));
-```
-
-**學習重點**：
-
-- `IP_ADD_MEMBERSHIP` 加入組播
-- `SO_RCVBUF` 設置足夠大的緩衝區
-- 網絡字節序轉換 (`htons`, `htonl`)
-
 ---
 
 ### 4. MessageParser - 消息解析器
@@ -218,41 +154,6 @@ private:
     OrderMessage parseModifyOrder(const char* data);
 };
 ```
-
-**實現要點**：
-
-```cpp
-std::optional<OrderMessage> MessageParser::parse(const char* data, size_t length) {
-    if (length < sizeof(MessageType)) {
-        return std::nullopt;
-    }
-    
-    auto type = static_cast<MessageType>(data[0]);
-    
-    switch (type) {
-        case MessageType::ADD_ORDER:
-            if (length < sizeof(OrderMessage)) return std::nullopt;
-            return parseAddOrder(data);
-        case MessageType::DELETE_ORDER:
-            // ...
-        default:
-            return std::nullopt;
-    }
-}
-
-OrderMessage MessageParser::parseAddOrder(const char* data) {
-    OrderMessage msg;
-    // 直接內存拷貝（因為結構體是 packed 的）
-    std::memcpy(&msg, data, sizeof(OrderMessage));
-    return msg;
-}
-```
-
-**學習重點**：
-
-- `std::optional` 處理解析失敗
-- `std::memcpy` 高效數據拷貝
-- 類型安全的消息處理
 
 ---
 
@@ -284,12 +185,6 @@ private:
 };
 ```
 
-**學習重點**：
-
-- `std::map` 自動排序價格層級
-- `std::unordered_map` O(1) 訂單查找
-- `std::greater<>` 自定義排序
-
 ---
 
 ### 6. MetricCalculator - 指標計算器
@@ -311,31 +206,6 @@ private:
     std::unordered_map<uint32_t, std::pair<double, uint64_t>> vwap_data_;
 };
 ```
-
-**VWAP 計算公式**：
-
-```cpp
-double MetricCalculator::calculateVWAP(uint32_t symbol_id) const {
-    auto it = vwap_data_.find(symbol_id);
-    if (it == vwap_data_.end() || it->second.second == 0) {
-        return 0.0;
-    }
-    
-    auto [total_value, total_volume] = it->second;  // structured binding
-    return total_value / total_volume;
-}
-
-void MetricCalculator::onTrade(uint32_t symbol_id, uint32_t price, uint32_t quantity) {
-    auto& [total_value, total_volume] = vwap_data_[symbol_id];
-    total_value += static_cast<double>(price) * quantity;
-    total_volume += quantity;
-}
-```
-
-**學習重點**：
-
-- Structured bindings (`auto [a, b] = ...`)
-- VWAP 公式：`Σ(Price × Volume) / Σ(Volume)`
 
 ---
 
@@ -428,47 +298,6 @@ int main() {
 
 ---
 
-## CMakeLists.txt 配置
-
-```cmake
-cmake_minimum_required(VERSION 3.16)
-project(market_data_parser LANGUAGES CXX)
-
-set(CMAKE_CXX_STANDARD 17)
-set(CMAKE_CXX_STANDARD_REQUIRED ON)
-
-# 編譯優化
-set(CMAKE_CXX_FLAGS_RELEASE "-O3 -march=native -DNDEBUG")
-
-# 依賴
-find_package(spdlog REQUIRED)
-find_package(fmt REQUIRED)
-
-# 頭文件目錄
-include_directories(${PROJECT_SOURCE_DIR}/include)
-
-# 源文件
-set(SOURCES
-    src/main.cpp
-    src/network/UdpMulticastReceiver.cpp
-    src/parser/MessageParser.cpp
-    src/processing/OrderBook.cpp
-    src/processing/MetricCalculator.cpp
-)
-
-# 可執行文件
-add_executable(${PROJECT_NAME} ${SOURCES})
-
-# 鏈接庫
-target_link_libraries(${PROJECT_NAME} PRIVATE
-    spdlog::spdlog
-    fmt::fmt
-    pthread
-)
-```
-
----
-
 ## 構建與運行
 
 ```bash
@@ -483,80 +312,3 @@ make -j$(nproc)
 # 運行
 ./market_data_parser
 ```
-
----
-
-## 測試用模擬數據發送器
-
-可以創建一個簡單的 Python 腳本來發送測試數據：
-
-```python
-import socket
-import struct
-import time
-
-sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
-sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 2)
-
-MULTICAST_GROUP = ('239.255.0.1', 12345)
-
-# 發送 ADD_ORDER 消息
-# Format: type(1) + order_id(8) + symbol_id(4) + price(4) + quantity(4) + side(1)
-for i in range(1000):
-    msg = struct.pack('<cQIIIc', 
-                      b'A',           # type
-                      i,              # order_id
-                      1,              # symbol_id
-                      10000 + i,      # price
-                      100,            # quantity
-                      b'B')           # side
-    sock.sendto(msg, MULTICAST_GROUP)
-    time.sleep(0.001)
-```
-
----
-
-## 學習路線建議
-
-### 第一階段：基礎搭建
-
-1. 設置 CMake 項目結構
-2. 實現 `Types.h` 數據結構
-3. 實現基本的 `UdpMulticastReceiver`
-4. 測試能否接收 UDP 數據
-
-### 第二階段：核心功能
-
-5. 實現 `MessageParser`
-6. 實現 `OrderBook` 基本操作
-7. 單線程測試解析和訂單簿更新
-
-### 第三階段：性能優化
-
-8. 實現 `LockFreeQueue`
-9. 實現 Producer-Consumer 架構
-10. 添加 `MetricCalculator`
-
-### 第四階段：完善
-
-11. 添加日誌 (spdlog)
-12. 錯誤處理完善
-13. 性能測試和調優
-
----
-
-## 進階優化方向
-
-- **CPU Affinity**：將線程綁定到特定 CPU 核心
-- **Huge Pages**：減少 TLB miss
-- **Kernel Bypass**：使用 DPDK 或 Solarflare OpenOnload
-- **更複雜的訂單簿**：支持 Price-Time Priority
-- **多 Symbol 並行處理**：每個 Symbol 一個訂單簿線程
-
----
-
-## 參考資料
-
-- [NASDAQ ITCH Protocol Specification](https://www.nasdaqtrader.com/content/technicalsupport/specifications/dataproducts/NQTVITCHspecification.pdf)
-- [Lock-Free Programming](https://preshing.com/20120612/an-introduction-to-lock-free-programming/)
-- [C++ Concurrency in Action](https://www.manning.com/books/c-plus-plus-concurrency-in-action)
